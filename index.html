@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>位置記録</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16191c);--ink:light-dark(#111,#eee);--panel:light-dark(#d5dbe0,#262b30);--red:#e8251a;--mute:light-dark(#555,#aaa)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter","Hiragino Sans","Noto Sans JP",sans-serif}
+header{background:var(--panel);padding:14px 16px}
+h1{font-size:22px;margin:0;line-height:1.2}
+header p{margin:4px 0 0;font-size:13px;color:var(--mute)}
+main{max-width:900px;margin:0 auto;padding:16px}
+#map{height:42vh;min-height:260px;border-radius:8px;background:var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button{font:inherit;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--mute);background:var(--bg);color:var(--ink)}
+button.go{background:var(--red);border-color:var(--red);color:#fff;font-weight:700;flex:1 1 220px;font-size:18px}
+button:focus-visible{outline:3px solid #0a6cff;outline-offset:2px}
+input,select{font:16px inherit;min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--mute);background:var(--bg);color:var(--ink)}
+#memo{flex:1 1 200px}
+#msg{min-height:1.5em;font-size:15px}
+#msg.err{color:var(--red);font-weight:700}
+.now{margin-top:12px;font-size:24px;font-weight:700;line-height:1.2}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{border-bottom:1px solid var(--panel);padding:6px 4px;text-align:left;vertical-align:top}
+td a{color:inherit}
+.small{font-size:13px;color:var(--mute)}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{border:0;padding:2px 0}}
+</style>
+</head>
+<body>
+<header><h1>位置記録</h1><p>記録はこのスマホの中だけに保存されます。どこにも送信しません。</p></header>
+<main>
+<div id="map"></div>
+<div id="now" class="now" aria-live="polite">まだ記録がありません</div>
+<div id="msg" aria-live="polite"></div>
+<div class="row">
+  <input id="memo" placeholder="メモ（例：〇〇店 訪問）" aria-label="メモ">
+  <button id="rec" class="go">今の位置を記録</button>
+</div>
+<div class="row">
+  <label for="every" class="small" style="align-self:center">自動記録</label>
+  <select id="every"><option value="0">しない</option><option value="1">1分ごと</option><option value="5">5分ごと</option><option value="15">15分ごと</option></select>
+  <button id="csv">CSVをコピー</button>
+  <button id="dl">CSVを保存</button>
+  <button id="clear">全部消す</button>
+</div>
+<p class="small">自動記録は、このページを開いて画面がついている間だけ動きます。画面を消すと止まります（スマホの仕組み上、ブラウザではここまでです）。</p>
+<table class="stack"><thead><tr><th>日時</th><th>緯度・経度</th><th>誤差</th><th>メモ</th></tr></thead><tbody id="list"></tbody></table>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const KEY='ichi-kiroku-v1';
+const $=id=>document.getElementById(id);
+let recs=[];
+try{recs=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){recs=[]}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(recs))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
+let map=null,layer=null;
+if(window.L){
+  map=L.map('map').setView([35.68,139.77],10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+  layer=L.layerGroup().addTo(map);
+}else{$('map').textContent='地図を読み込めませんでした（記録はできます）'}
+function draw(){
+  $('list').innerHTML=recs.slice().reverse().map(r=>`<tr><td>${fmt(r.t)}</td><td><a href="https://www.google.com/maps?q=${r.lat},${r.lng}" target="_blank" rel="noopener">${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</a></td><td>±${Math.round(r.acc)}m</td><td>${esc(r.memo||'')}</td></tr>`).join('');
+  const last=recs[recs.length-1];
+  $('now').textContent=last?`最後の記録 ${fmt(last.t)}（${recs.length}件）`:'まだ記録がありません';
+  if(map){
+    layer.clearLayers();
+    const pts=recs.map(r=>[r.lat,r.lng]);
+    if(pts.length>1)L.polyline(pts,{color:'#e8251a',weight:3}).addTo(layer);
+    recs.forEach((r,i)=>L.circleMarker([r.lat,r.lng],{radius:i===recs.length-1?9:6,color:'#e8251a',fillColor:i===recs.length-1?'#e8251a':'#fff',fillOpacity:1,weight:3}).bindPopup(`${fmt(r.t)}<br>${esc(r.memo||'')}`).addTo(layer));
+    if(last){L.circle([last.lat,last.lng],{radius:last.acc,color:'#e8251a',weight:1,fillOpacity:.08}).addTo(layer);map.setView([last.lat,last.lng],Math.max(map.getZoom(),15))}
+  }
+}
+function msg(t,err){$('msg').textContent=t;$('msg').className=err?'err':''}
+function record(auto){
+  if(!('geolocation' in navigator)){msg('このブラウザは位置情報に対応していません',1);return}
+  if(!window.isSecureContext){msg('https のページで開いてください（位置情報は https でしか使えません）',1);return}
+  msg('位置を取得しています…');
+  navigator.geolocation.getCurrentPosition(p=>{
+    recs.push({t:Date.now(),lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,memo:auto?'自動':$('memo').value.trim()});
+    if(!auto)$('memo').value='';
+    save();draw();msg(`記録しました（誤差 約${Math.round(p.coords.accuracy)}m）`);
+  },e=>{
+    const m={1:'位置情報の利用が許可されていません。ブラウザの設定でこのサイトの位置情報を「許可」にしてください。',2:'位置を取得できませんでした。屋外や窓の近くで試してください。',3:'時間内に位置を取得できませんでした。もう一度押してください。'};
+    msg(m[e.code]||e.message,1);
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+}
+let timer=null;
+$('rec').addEventListener('click',()=>record(false));
+$('every').addEventListener('change',e=>{clearInterval(timer);timer=null;const m=+e.target.value;if(m){record(true);timer=setInterval(()=>record(true),m*60000);msg(`${m}分ごとに自動で記録します（画面を開いている間）`)}else msg('自動記録を止めました')});
+const csv=()=>'日時,緯度,経度,誤差m,メモ\n'+recs.map(r=>[fmt(r.t),r.lat,r.lng,Math.round(r.acc),'"'+String(r.memo||'').replace(/"/g,'""')+'"'].join(',')).join('\n');
+$('csv').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(csv());msg('CSVをコピーしました。スプレッドシートに貼り付けられます。')}catch(e){msg('コピーできませんでした',1)}});
+$('dl').addEventListener('click',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv()],{type:'text/csv'}));a.download='位置記録.csv';a.click()});
+let armed=false;
+$('clear').addEventListener('click',()=>{if(!armed){armed=true;$('clear').textContent='本当に消す？もう一度押す';setTimeout(()=>{armed=false;$('clear').textContent='全部消す'},4000);return}recs=[];save();draw();armed=false;$('clear').textContent='全部消す';msg('全部消しました')});
+draw();
+}
+</script>
+</body>
+</html>
